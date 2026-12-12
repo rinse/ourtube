@@ -441,10 +441,13 @@ function handler(event) {
             queryStringBehavior: cloudfront.CacheQueryStringBehavior.none(),
             // The origin sends a long-lived immutable `Cache-Control`
             // (backend/src/app.ts); CloudFront honors that up to maxTtl, so
-            // defaultTtl only applies if that header is absent.
+            // defaultTtl only applies if that header is absent. maxTtl matches
+            // the origin's one-year max-age: a shorter cap would make every edge
+            // re-fetch each thumbnail through the API Lambda once it lapses, and
+            // a list-page burst of those misses hits the reserved concurrency.
             minTtl: Duration.seconds(0),
             defaultTtl: Duration.hours(1),
-            maxTtl: Duration.days(1),
+            maxTtl: Duration.days(365),
           }),
           originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
           functionAssociations: [{
