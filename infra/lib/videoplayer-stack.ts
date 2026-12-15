@@ -1,3 +1,4 @@
+import * as fs from 'fs';
 import * as path from 'path';
 import {
   Stack,
@@ -67,6 +68,21 @@ export interface VideoplayerStackProps extends StackProps {
 
 const BACKEND = path.join(__dirname, '..', '..', 'backend');
 const FRONTEND_OUT = path.join(__dirname, '..', '..', 'frontend', 'out');
+
+/**
+ * CloudFront invalidation paths covering exactly the static export's files:
+ * one path per top-level file, one wildcard per top-level directory, plus '/'.
+ * Built from the export itself so new pages are covered without edits here.
+ * `api` is refused rather than skipped: a top-level `api` in the export would
+ * mean its invalidation reaches the API paths this function exists to spare.
+ */
+function siteInvalidationPaths(outDir: string): string[] {
+  const entries = fs.readdirSync(outDir, { withFileTypes: true });
+  if (entries.some((e) => e.name === 'api')) {
+    throw new Error(`${outDir} has a top-level "api" entry; it would shadow /api/* on CloudFront`);
+  }
+  return ['/', ...entries.map((e) => (e.isDirectory() ? `/${e.name}/*` : `/${e.name}`))];
+}
 
 export class VideoplayerStack extends Stack {
   constructor(scope: Construct, id: string, props: VideoplayerStackProps) {
@@ -479,7 +495,11 @@ function handler(event) {
       sources: [s3deploy.Source.asset(FRONTEND_OUT)],
       destinationBucket: siteBucket,
       distribution,
-      distributionPaths: ['/*'],
+      // Invalidate only the SPA's own files, never '/*': that would also drop
+      // the edge-cached thumbnails (api/videos/*/thumbnail.jpg), so every deploy
+      // (Dependabot merges included) would send the next list-page burst of
+      // ~100 thumbnails straight to the API Lambda and its reserved concurrency.
+      distributionPaths: siteInvalidationPaths(FRONTEND_OUT),
     });
 
     // OAC on a Lambda Function URL needs BOTH actions for the CloudFront
